@@ -8,7 +8,7 @@
 </div>
 
 <form action="" method="post" id="slickplan-importer">
-    <?php wp_nonce_field(); ?>
+    <?php wp_nonce_field('slickplan-options'); ?>
     <table class="form-table">
         <tbody>
             <tr>
@@ -186,7 +186,7 @@
                             }
                             ?>
                             <div class="is-flex" style="margin-top: <?php echo $margin; ?>">
-                                <p><?php echo implode(' ', $name); ?>:</p>
+                                <p><?php echo esc_html(implode(' ', $name)); ?>:</p>
                                 <?php $this->displayUsersDropdown('users_map][' . $user_id, $xml['import_form']['users_map'][$user_id] ?? ''); ?>
                             </div>
                             <?php $margin = '5px'; ?>

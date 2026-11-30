@@ -47,7 +47,7 @@
 </div>
 
 <form action="" method="post" id="slickplan-importer">
-    <?php wp_nonce_field(); ?>
+    <?php wp_nonce_field('slickplan-mapping'); ?>
     <table class="wp-list-table widefat fixed striped table-view-list pages">
         <thead>
             <tr>
@@ -76,7 +76,7 @@
     <?php } ?>
     <a href="<?php echo esc_attr($this->_getAdminUrl('options')); ?>" class="button button-secondary">Back</a>
     <script>
-        window.SLICKPLAN_JSON = <?php echo !empty($mappingJson) ? json_encode($mappingJson) : 'null'; ?>
+        window.SLICKPLAN_JSON = <?php echo !empty($mappingJson) ? wp_json_encode($mappingJson, JSON_HEX_TAG) : 'null'; ?>
     </script>
     <input type="hidden" name="slickplan_importer[json]" value="" id="slickplan-map-json">
 </form>

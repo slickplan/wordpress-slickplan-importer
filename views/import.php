@@ -18,5 +18,5 @@
         <div id="slickplan-progressbar" class="progressbar"><div class="progress-label">0%</div></div>
     <?php } ?>
     <hr>
-    <div class="slickplan-summary"><?php if ($is_summary) echo $xml['summary']; ?></div>
+    <div class="slickplan-summary"><?php if ($is_summary) echo wp_kses_post($xml['summary']); ?></div>
 </form>

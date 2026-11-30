@@ -1,4 +1,10 @@
 jQuery(document).ready(function($) {
+    const escapeHtml = function (value) {
+        return String(value).replace(/[&<>"']/g, function (char) {
+            return '&#' + char.charCodeAt(0) + ';';
+        });
+    };
+
     const $form = $('form#slickplan-importer');
     const $mappingTable = $('#slickplan-mapping-list');
     const $mappingInput = $('#slickplan-map-json');
@@ -62,16 +68,16 @@ jQuery(document).ready(function($) {
                 if (_mapping[cellId]) {
                     if (_mapping[cellId].type === 'new') {
                         html += '<span style="opacity: 0.75; color: green;">&rarr;</span> New ';
-                        html += '<strong>' + postTypeName(_mapping[cellId].value) + '</strong> ';
+                        html += '<strong>' + escapeHtml(postTypeName(_mapping[cellId].value)) + '</strong> ';
                     } else if (_mapping[cellId].type === 'exclude') {
                         html += '<span style="opacity: 0.75; color: red;">&times;</span> <span style="opacity: 0.5">Exclude</span> ';
                     } else if (_mapping[cellId].type === 'overwrite') {
                         html += '<span style="opacity: 0.75; color: blue;">&rarr;</span> Overwrite ';
-                        html += '<strong>' + postTypeName(_mapping[cellId].value) + ':</strong> ';
-                        html += $selectTypes.filter('[name="custom_list_' + _mapping[cellId].value + '"]').find('option[value="' + _mapping[cellId].id + '"]').text().replace(/&nbsp;/g, ' ').trim();
+                        html += '<strong>' + escapeHtml(postTypeName(_mapping[cellId].value)) + ':</strong> ';
+                        html += escapeHtml($selectTypes.filter('[name="custom_list_' + _mapping[cellId].value + '"]').find('option[value="' + _mapping[cellId].id + '"]').text().replace(/&nbsp;/g, ' ').trim());
                     }
                 } else {
-                    html += 'New <strong>' + postTypeName('page') + '</strong> ';
+                    html += 'New <strong>' + escapeHtml(postTypeName('page')) + '</strong> ';
                 }
                 html += '<a href="#" class="change-page">change</a>'
                 $mappingTable.find('tr[data-id="' + cellId + '"] > td:last').html(html);
@@ -253,9 +259,14 @@ jQuery(document).ready(function($) {
             if (!pageType || !page) {
                 return;
             }
-            const html = ('' + slickplan_ajax.html).replace('{{SLICKPLAN_ACTION}}', page.overwrite  ? 'Overwriting' : 'Importing')
-                .replace('{{SLICKPLAN_TITLE}}', page.title)
-                .replace('{{SLICKPLAN_TYPE}}', _types[pageType] || pageType);
+            const values = {
+                '{{SLICKPLAN_ACTION}}': page.overwrite ? 'Overwriting' : 'Importing',
+                '{{SLICKPLAN_TITLE}}': escapeHtml(page.title),
+                '{{SLICKPLAN_TYPE}}': escapeHtml(_types[pageType] || pageType)
+            };
+            const html = ('' + slickplan_ajax.html).replace(/{{SLICKPLAN_(ACTION|TITLE|TYPE)}}/g, function (placeholder) {
+                return values[placeholder];
+            });
             const $element = $(html).appendTo($summary);
             $summary.scrollTop(Number.MAX_SAFE_INTEGER);
             let sumProcessedPages = pageIndex;
