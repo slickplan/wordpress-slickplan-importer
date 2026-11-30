@@ -381,7 +381,9 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                     unset($xml['mapping']);
                 }
                 $form = $this->_sanitizeImportForm(wp_unslash($_POST['slickplan_importer']));
-                $xml['import_form'] = array_merge($xml['import_form'] ?? [], $form);
+                // Unchecked boxes are not submitted, so store them as empty instead of keeping earlier values
+                $checkboxes = ['content_files', 'create_menu', 'settings_title', 'settings_tagline', 'settings_language'];
+                $xml['import_form'] = $form + array_fill_keys($checkboxes, '');
                 $this->setPluginData(
                     $xml,
                     ($form['page_type'] ?? '') === '@' ? $this->_getAdminUrl('mapping') : $this->_getImportUrl()
