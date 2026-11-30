@@ -2,9 +2,10 @@
 Contributors: slickplan
 Donate link: https://slickplan.com/
 Tags: slickplan, import, xml
-Requires at least: 4.0
+Requires at least: 6.0
+Requires PHP: 7.4
 Tested up to: 7.2
-Stable tag: trunk
+Stable tag: 2.6.0
 License: GPL-3.0
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -55,6 +56,8 @@ If your XML file specifies a site language, the plugin asks WordPress.org for th
 * Fix: Backslashes in imported content are preserved
 * Fix: A page which fails to save no longer stalls the import, and import errors are now displayed
 * Fix: Page order, menu items for custom post types, tables, image markup, file names, attachment titles and alt text
+* Changed: Requires WordPress 6.0 and PHP 7.4 or newer
+* Changed: The plugin loads only in the admin area, and its scripts and styles only on the importer screen
 
 = 2.5 =
 * New: Support for new meta fields and featured image import

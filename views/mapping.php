@@ -74,7 +74,7 @@
     <?php if (isset($xml['sitemap']) and is_array($xml['sitemap']) and count($xml['sitemap'])) { ?>
         <input class="button button-primary" type="submit" value="Import Pages">
     <?php } ?>
-    <a href="<?php echo esc_attr($this->_getAdminUrl('options')); ?>" class="button button-secondary">Back</a>
+    <a href="<?php echo esc_url($this->_getAdminUrl('options')); ?>" class="button button-secondary">Back</a>
     <script>
         window.SLICKPLAN_JSON = <?php echo !empty($mappingJson) ? wp_json_encode($mappingJson, JSON_HEX_TAG) : 'null'; ?>
     </script>

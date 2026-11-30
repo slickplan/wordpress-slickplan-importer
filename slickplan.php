@@ -1,22 +1,55 @@
 <?php
 /*
 Plugin Name: Slickplan Importer
-Plugin URI: https://wordpress.org/extend/plugins/slickplan-importer/
+Plugin URI: https://wordpress.org/plugins/slickplan-importer/
 Description: Quickly import your <a href="https://slickplan.com" target="_blank">Slickplan</a> project into your WordPress site. To use go to the <a href="import.php">Tools -> Import</a> screen and select Slickplan.
 Author: Slickplan.com <info@slickplan.com>
 Author URI: https://slickplan.com/
 Version: 2.6.0
-License: GPL-3.0 - https://www.gnu.org/licenses/gpl-3.0.html
+Requires at least: 6.0
+Requires PHP: 7.4
+License: GPLv3
+License URI: https://www.gnu.org/licenses/gpl-3.0.html
 */
 
 defined('ABSPATH') || exit;
 
-function_exists('ob_start') and ob_start();
-function_exists('set_time_limit') and set_time_limit(600);
+if (!function_exists('slickplan_importer_deactivation_hook')) {
 
-require_once ABSPATH . 'wp-admin/includes/import.php';
-require_once ABSPATH . 'wp-admin/includes/translation-install.php';
-require_once ABSPATH . 'wp-admin/includes/plugin.php';
+    /**
+     * Slickplan's plugin importer database option key.
+     *
+     * @var string
+     */
+    define('SLICKPLAN_PLUGIN_OPTION', 'slickplan_importer');
+
+    /**
+     * Remove pending import data of all users, and data left by older versions.
+     */
+    function slickplan_importer_deactivation_hook()
+    {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- no API to find options by prefix, runs only on deactivation
+        $options = $wpdb->get_col($wpdb->prepare(
+            "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s",
+            $wpdb->esc_like(SLICKPLAN_PLUGIN_OPTION . '_') . '%'
+        ));
+        array_map('delete_option', $options);
+        delete_option(SLICKPLAN_PLUGIN_OPTION);
+        $legacyFile = get_temp_dir() . SLICKPLAN_PLUGIN_OPTION . '.json';
+        if (is_file($legacyFile)) {
+            wp_delete_file($legacyFile);
+        }
+    }
+
+    // Registered before the admin check, so it also works with WP-CLI
+    register_deactivation_hook(__FILE__, 'slickplan_importer_deactivation_hook');
+}
+
+// The importer is used only in the admin area (including admin-ajax.php)
+if (!is_admin()) {
+    return;
+}
 
 if (!class_exists('WP_Importer')) {
     $class_wp_importer = ABSPATH . 'wp-admin/includes/class-wp-importer.php';
@@ -49,13 +82,6 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
     define('SLICKPLAN_PLUGIN_ID', 'slickplan');
 
     /**
-     * Slickplan's plugin importer database option key.
-     *
-     * @var string
-     */
-    define('SLICKPLAN_PLUGIN_OPTION', 'slickplan_importer');
-
-    /**
      * A string to prepend to indented pages.
      *
      * @var string
@@ -73,6 +99,7 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
         public array $pagesIds = [];
 
         private array $_options = [];
+        private string $_upload_error = '';
         private array $_files = [];
         private bool $_has_unparsed_internal_links = false;
         private ?WP_oEmbed $_wp_oembed = null;
@@ -86,6 +113,28 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
             }
         }
 
+        /**
+         * Runs before the admin header is printed: loads assets and processes submitted forms, which redirect.
+         */
+        public function load()
+        {
+            $this->_extendTimeLimit();
+            $this->_enqueueAssets();
+
+            $step = $this->_getStep();
+            if ($step === 'upload' and !empty($_FILES)) {
+                check_admin_referer('import-upload');
+                $this->handleFileUpload();
+            } elseif ($step === 'options') {
+                $this->_processImportOptions();
+            } elseif ($step === 'mapping') {
+                $this->_processImportMapping();
+            } elseif ($step === 'import') {
+                // This step changes site settings, so it must come from our own redirect
+                check_admin_referer('slickplan-import');
+            }
+        }
+
         public function dispatch()
         {
             // Check if WP_LOAD_IMPORTERS is present
@@ -95,27 +144,13 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
 
             $this->_displayHeader();
 
-            if (is_wp_error($xml = $this->_getPluginData())) {
-                return $xml;
-            }
+            $xml = $this->_getPluginData();
+            $step = $this->_getStep();
 
-            $step = $_GET['step'] ?? null;
-            if ($step === 'import' and isset($xml['pages'], $xml['import_form'])) {
-                // This step changes site settings, so it must come from our own redirect
-                check_admin_referer('slickplan-import');
-            }
-            if (
-                ($step === 'options' and isset($xml['pages']))
-                or ($step === 'upload' and !empty($_FILES))
-            ) {
-                $result = null;
-                if ($step === 'options' and isset($xml['pages'])) {
-                    $result = $this->_displayImportOptions();
-                } else {
-                    check_admin_referer('import-upload');
-                    $this->handleFileUpload();
-                }
-                if (is_wp_error($result)) {
+            if ($step === 'upload' and $this->_upload_error) {
+                $this->_displayError($this->_upload_error);
+            } elseif ($step === 'options' and isset($xml['pages'])) {
+                if (is_wp_error($result = $this->_displayImportOptions())) {
                     $this->_displayError($result->get_error_message());
                 }
             } elseif ($step === 'mapping' and isset($xml['pages'], $xml['import_form'])) {
@@ -130,11 +165,43 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
             $this->_displayFooter();
         }
 
+        private function _getStep(): string
+        {
+            // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only selects the screen
+            return isset($_GET['step']) ? sanitize_key(wp_unslash($_GET['step'])) : '';
+        }
+
+        private function _extendTimeLimit(): void
+        {
+            if (function_exists('set_time_limit')) {
+                set_time_limit(600); // phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged -- downloads can be slow
+            }
+        }
+
+        private function _enqueueAssets(): void
+        {
+            $version = get_file_data(__FILE__, ['version' => 'Version'])['version'];
+
+            wp_enqueue_script(SLICKPLAN_PLUGIN_ID . '-scripts', SLICKPLAN_PLUGIN_URL . 'assets/scripts.js', [
+                'jquery',
+                'jquery-ui-core',
+                'jquery-ui-progressbar',
+            ], $version, true);
+
+            wp_enqueue_style(SLICKPLAN_PLUGIN_ID . '-styles', SLICKPLAN_PLUGIN_URL . 'assets/styles.css', [], $version);
+
+            wp_localize_script(SLICKPLAN_PLUGIN_ID . '-scripts', 'slickplan_ajax', [
+                'ajaxurl' => admin_url('admin-ajax.php'),
+                'nonce' => wp_create_nonce(SLICKPLAN_PLUGIN_OPTION),
+                'html' => $this->getSummaryRow(),
+            ]);
+        }
+
         public function handleFileUpload()
         {
             $file = wp_import_handle_upload();
             if (isset($file['error'])) {
-                $this->_displayError($file['error']);
+                $this->_upload_error = $file['error'];
                 return;
             }
 
@@ -145,7 +212,7 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                 $result = $this->_parseSlickplanXml($xml_content);
 
                 if (is_wp_error($result)) {
-                    $this->_displayError($result->get_error_message());
+                    $this->_upload_error = $result->get_error_message();
                 } else {
                     $this->setPluginData($result, $this->_getAdminUrl('options'));
                 }
@@ -193,6 +260,7 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
 
         public function ajaxImport(array $form): array
         {
+            $this->_extendTimeLimit();
             $xml = $this->_getPluginData();
 
             $result = [];
@@ -364,9 +432,49 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                 update_option($this->_getDataKey(), $data, false);
             }
             if ($redirect) {
-                wp_redirect($redirect);
+                wp_safe_redirect($redirect);
                 exit;
             }
+        }
+
+        private function _processImportOptions(): void
+        {
+            // phpcs:ignore WordPress.Security.NonceVerification.Missing -- verified below
+            if (!isset($_POST['slickplan_importer']) or !is_array($_POST['slickplan_importer'])) {
+                return;
+            }
+            check_admin_referer('slickplan-options');
+            if (is_wp_error($xml = $this->_getPluginData(true))) {
+                return;
+            }
+
+            unset($xml['mapping']);
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized by the method
+            $form = $this->_sanitizeImportForm(wp_unslash($_POST['slickplan_importer']));
+            // Unchecked boxes are not submitted, so store them as empty instead of keeping earlier values
+            $checkboxes = ['content_files', 'create_menu', 'settings_title', 'settings_tagline', 'settings_language'];
+            $xml['import_form'] = $form + array_fill_keys($checkboxes, '');
+            $this->setPluginData(
+                $xml,
+                ($form['page_type'] ?? '') === '@' ? $this->_getAdminUrl('mapping') : $this->_getImportUrl()
+            );
+        }
+
+        private function _processImportMapping(): void
+        {
+            // phpcs:ignore WordPress.Security.NonceVerification.Missing -- verified below
+            if (!isset($_POST['slickplan_importer']) or !is_array($_POST['slickplan_importer'])) {
+                return;
+            }
+            check_admin_referer('slickplan-mapping');
+            if (is_wp_error($xml = $this->_getPluginData(true)) or !isset($xml['import_form'])) {
+                return;
+            }
+
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- JSON, validated after decoding
+            $json = wp_unslash($_POST['slickplan_importer']['json'] ?? '');
+            $xml['mapping'] = $this->_sanitizeMapping($xml, is_string($json) ? json_decode($json, true) : null);
+            $this->setPluginData($xml, $this->_getImportUrl());
         }
 
         private function _displayImportOptions()
@@ -375,20 +483,7 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                 return $xml;
             }
 
-            if (isset($_POST['slickplan_importer']) and is_array($_POST['slickplan_importer'])) {
-                check_admin_referer('slickplan-options');
-                if (isset($xml['mapping'])) {
-                    unset($xml['mapping']);
-                }
-                $form = $this->_sanitizeImportForm(wp_unslash($_POST['slickplan_importer']));
-                // Unchecked boxes are not submitted, so store them as empty instead of keeping earlier values
-                $checkboxes = ['content_files', 'create_menu', 'settings_title', 'settings_tagline', 'settings_language'];
-                $xml['import_form'] = $form + array_fill_keys($checkboxes, '');
-                $this->setPluginData(
-                    $xml,
-                    ($form['page_type'] ?? '') === '@' ? $this->_getAdminUrl('mapping') : $this->_getImportUrl()
-                );
-            }
+            require_once ABSPATH . 'wp-admin/includes/translation-install.php';
 
             $allLanguages = $this->_getLanguages();
             $content_languages = [];
@@ -428,18 +523,11 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                 return $xml;
             }
 
-            if (isset($_POST['slickplan_importer']) and is_array($_POST['slickplan_importer'])) {
-                check_admin_referer('slickplan-mapping');
-                $json = wp_unslash($_POST['slickplan_importer']['json'] ?? '');
-                $xml['mapping'] = $this->_sanitizeMapping($xml, is_string($json) ? json_decode($json, true) : null);
-
-                $this->setPluginData($xml, $this->_getImportUrl());
-            }
-
             $pageTypes = array_map(function ($item) {
                 return $item['key'];
             }, $this->getAvailablePageTypes());
 
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- static query, needs current data
     		$existingPosts = $wpdb->get_results("
                 SELECT `postmeta`.`post_id`, `postmeta`.`meta_value`, `posts`.`post_type`
                 FROM `{$wpdb->postmeta}` AS `postmeta`
@@ -1016,7 +1104,7 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                     case 'table':
                         if (isset($element['content']['data'])) {
                             if (!is_array($element['content']['data'])) {
-                                $element['content']['data'] = @json_decode($element['content']['data'], true);
+                                $element['content']['data'] = json_decode($element['content']['data'], true);
                             }
                             if (is_array($element['content']['data'])) {
                                 $html .= '<table>';
@@ -1188,7 +1276,7 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                 case 'table':
                     if (isset($element['content']['data'])) {
                         if (!is_array($element['content']['data'])) {
-                            $element['content']['data'] = @json_decode($element['content']['data'], true);
+                            $element['content']['data'] = json_decode($element['content']['data'], true);
                         }
                         if (is_array($element['content']['data']) and count($element['content']['data'])) {
                             $html = '';
@@ -1269,7 +1357,7 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
             );
 
             if (is_wp_error($id)) {
-                @unlink($file_array['tmp_name']);
+                wp_delete_file($file_array['tmp_name']);
                 $file_array['error'] = $id->get_error_message();
                 $this->_files[] = $file_array;
                 return false;
@@ -1312,7 +1400,7 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
             $form_html = ob_get_clean();
             $form_html = preg_replace('/<label for="upload">.+<\/label>/sU', '', $form_html);
             $form_html = str_replace('<input type="file"', '<br><br><input type="file"', $form_html);
-            echo $form_html;
+            echo $form_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- markup from wp_import_upload_form()
             echo '</div>';
         }
 
@@ -1320,8 +1408,8 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
         {
             echo '<div class="wrap"> <h2>Slickplan Importer</h2>';
 
-            if (!class_exists('DomDocument') or version_compare(PHP_VERSION, '7.1.0', '<')) {
-                $this->_displayError('Sorry! This importer requires PHP 7.1+ and DOM extension.');
+            if (!class_exists('DomDocument')) {
+                $this->_displayError('Sorry! This importer requires the PHP DOM extension.');
             }
         }
 
@@ -1359,7 +1447,7 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                 $name = $name['value'] ?? $name['label'] ?? $name;
                 $html .= '<option value="' . esc_attr($value) . '"'
                     . ($selected === $value ? ' selected' : '')
-                    . '>' . esc_attr($name) . '</option>';
+                    . '>' . esc_html($name) . '</option>';
             }
             $html .= '</select>';
             return $html;
@@ -1389,7 +1477,7 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                 $attrs['checked'] = 'checked';
             }
 
-            $html = '<label for="' . $id . '"><input';
+            $html = '<label for="' . esc_attr($id) . '"><input';
             foreach ($attrs as $key => $value) {
                 $html .= ' ' . $key . '="' . esc_attr($value) . '"';
             }
@@ -1429,6 +1517,7 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                 $options[] = null;
                 $options[] = ['key' => '@', 'value' => 'Select per page (next step)'];
             }
+            // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped by the method
             echo $this->displayDropdown($name, $label, $options, $value ?: 'page');
         }
 
@@ -1798,6 +1887,8 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
 
         private function _changeLanguage(string $language)
         {
+            require_once ABSPATH . 'wp-admin/includes/translation-install.php';
+
             $new_language = false;
             if ($language !== get_locale()) {
                 $languages = get_available_languages();
@@ -1875,12 +1966,10 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
 
     add_action('admin_init', 'slickplan_importer_init');
 
-    register_deactivation_hook(__FILE__, 'slickplan_importer_deactivation_hook');
-
-    add_action('wp_ajax_slickplan-importer', 'slickplan_importer_ajax_action');
-
-
     $slickplan = new Slickplan_Importer;
+
+    add_action('load-importer-' . SLICKPLAN_PLUGIN_ID, [$slickplan, 'load']);
+    add_action('wp_ajax_slickplan-importer', 'slickplan_importer_ajax_action');
 
     /**
      * Slickplan Importer initialization
@@ -1896,37 +1985,6 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                 . '<a href="https://slickplan.com" target="_blank">Slickplan</a> project into your WordPress site.',
             [$slickplan, 'dispatch']
         );
-
-        $plugin = get_plugin_data(__FILE__);
-        $version = $plugin['Version'] ?? false;
-
-        wp_enqueue_script(SLICKPLAN_PLUGIN_ID . '-scripts', SLICKPLAN_PLUGIN_URL . 'assets/scripts.js', [
-            'json2',
-            'jquery',
-            'jquery-ui-core',
-            'jquery-ui-progressbar',
-        ], $version, true);
-
-        wp_enqueue_style(SLICKPLAN_PLUGIN_ID . '-styles', SLICKPLAN_PLUGIN_URL . 'assets/styles.css', [], $version);
-
-        wp_localize_script(SLICKPLAN_PLUGIN_ID . '-scripts', 'slickplan_ajax', [
-            'ajaxurl' => admin_url('admin-ajax.php'),
-            'nonce' => wp_create_nonce(SLICKPLAN_PLUGIN_OPTION),
-            'html' => $slickplan->getSummaryRow(),
-        ]);
-    }
-
-    function slickplan_importer_deactivation_hook()
-    {
-        global $slickplan, $wpdb;
-        $slickplan->setPluginData();
-        // Remove pending import data of all users, and the option used by older versions
-        $options = $wpdb->get_col($wpdb->prepare(
-            "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s",
-            $wpdb->esc_like(SLICKPLAN_PLUGIN_OPTION . '_') . '%'
-        ));
-        array_map('delete_option', $options);
-        delete_option(SLICKPLAN_PLUGIN_OPTION);
     }
 
     function slickplan_importer_ajax_action()

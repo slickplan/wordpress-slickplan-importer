@@ -2,7 +2,7 @@
 
 <?php if (!empty($this->pages)) { ?>
     <script type="text/javascript">
-        window.SLICKPLAN_JSON = <?php echo wp_json_encode(['pages' => $this->pages, 'types' => $this->getPostTypes(true)]); ?>;
+        window.SLICKPLAN_JSON = <?php echo wp_json_encode(['pages' => $this->pages, 'types' => $this->getPostTypes(true)], JSON_HEX_TAG); ?>;
     </script>
 <?php } ?>
 

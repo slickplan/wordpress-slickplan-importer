@@ -2,7 +2,7 @@
 
 <div class="notice notice-success notice-alt">
     <p>
-        Your file has been uploaded, <b><?php echo count($xml['pages']); ?></b> pages detected.
+        Your file has been uploaded, <b><?php echo (int) count($xml['pages']); ?></b> pages detected.
         Please review the import options below and click <strong>Import Pages</strong> button.
     </p>
 </div>
@@ -62,6 +62,7 @@
                         '',
                         '<input type="text" name="slickplan_importer[menu_name]" value="' . esc_attr($xml['import_form']['menu_name'] ?? 'Slickplan') . '">'
                     );
+                    // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built with escaped values
                     echo '<div>' . implode('</div><div style="margin-top: 15px;">', $checkboxes) . '</div>';
                     ?>
                 </td>
@@ -95,7 +96,7 @@
                         'This Is An Example Page Title',
                         ($xml['import_form']['titles_change'] ?? null) === 'ucwords'
                     );
-                    echo implode('<br><br>', $radios);
+                    echo implode('<br><br>', $radios); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
                     ?>
                 </td>
             </tr>
@@ -154,7 +155,7 @@
                         '',
                         !($xml['import_form']['content'] ?? null)
                     );
-                    echo implode('<br><br>', $radios);
+                    echo implode('<br><br>', $radios); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
                     ?>
                 </td>
             </tr>
@@ -185,7 +186,7 @@
                                 $name[] = $user_id;
                             }
                             ?>
-                            <div class="is-flex" style="margin-top: <?php echo $margin; ?>">
+                            <div class="is-flex" style="margin-top: <?php echo esc_attr($margin); ?>">
                                 <p><?php echo esc_html(implode(' ', $name)); ?>:</p>
                                 <?php $this->displayUsersDropdown('users_map][' . $user_id, $xml['import_form']['users_map'][$user_id] ?? ''); ?>
                             </div>
@@ -199,8 +200,8 @@
     <br>
     <?php if (isset($xml['sitemap']) and is_array($xml['sitemap']) and count($xml['sitemap'])) { ?>
         <input class="button button-primary" type="submit" value="Import Pages">
-        <a href="<?php echo esc_attr($this->_getAdminUrl()); ?>" class="button button-secondary">Cancel</a>
+        <a href="<?php echo esc_url($this->_getAdminUrl()); ?>" class="button button-secondary">Cancel</a>
     <?php } else { ?>
-        <a href="<?php echo esc_attr($this->_getAdminUrl()); ?>" class="button button-secondary">Back</a>
+        <a href="<?php echo esc_url($this->_getAdminUrl()); ?>" class="button button-secondary">Back</a>
     <?php } ?>
 </form>
