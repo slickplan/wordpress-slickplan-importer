@@ -67,6 +67,8 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
      */
     class Slickplan_Importer extends WP_Importer
     {
+        private const OVERWRITABLE_STATUSES = ['publish', 'pending', 'draft', 'future', 'private'];
+
         public array $pages = [];
         public array $pagesIds = [];
 
@@ -271,7 +273,11 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                 return false;
             }
             return $overwrite
-                ? (get_post_type($overwrite) === $type && current_user_can('edit_post', $overwrite))
+                ? (
+                    get_post_type($overwrite) === $type
+                    && in_array(get_post_status($overwrite), self::OVERWRITABLE_STATUSES, true)
+                    && current_user_can('edit_post', $overwrite)
+                )
                 : current_user_can($postType->cap->create_posts);
         }
 
@@ -441,6 +447,7 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                 FROM `{$wpdb->postmeta}` AS `postmeta`
                 JOIN `{$wpdb->posts}` AS `posts` ON `posts`.`ID` = `postmeta`.`post_id`
                 WHERE `postmeta`.`meta_key` = '_slickplan_id'
+                    AND `posts`.`post_status` IN ('publish', 'pending', 'draft', 'future', 'private')
                 ORDER BY `postmeta`.`meta_id` ASC
             ");
             $mappingJson = [];
@@ -684,20 +691,33 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                 $page['post_status'] = $data['contents']['status'];
             }
 
+            $overwrite = (int) ($form['overwrite'] ?? 0);
+            if ($overwrite) {
+                // Keep the existing status, order, parent and content unless the import has something to replace them
+                unset($page['post_status'], $page['menu_order']);
+                if (!$parent_id) {
+                    unset($page['post_parent']);
+                }
+                if ($page['post_content'] === '') {
+                    unset($page['post_content']);
+                }
+            }
+
             // Check if page has internal links, we need to replace them later
             $this->_has_unparsed_internal_links = false;
-            if ($page['post_content']) {
+            if (!empty($page['post_content'])) {
                 $updated_content = $this->_parseInternalLinks($page['post_content']);
                 if ($updated_content) {
                     $page['post_content'] = $updated_content;
                 }
             }
 
-            if ($form['overwrite'] ?? null) {
-                $page['ID'] = $form['overwrite'];
-                $page_id = wp_update_post($page, true);
+            // Both functions expect slashed data, otherwise backslashes are lost
+            if ($overwrite) {
+                $page['ID'] = $overwrite;
+                $page_id = wp_update_post(wp_slash($page), true);
             } else {
-                $page_id = wp_insert_post($page, true);
+                $page_id = wp_insert_post(wp_slash($page), true);
             }
             if (is_wp_error($page_id)) {
                 $page['ID'] = false;
@@ -711,32 +731,32 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                 // Add page to nav menu
                 if ($this->_options['create_menu'] ?? null) {
                     $menu_parent = 0;
-                    if ($page['post_parent']) {
+                    if ($parent_id) {
                         $menu_items = (array) wp_get_nav_menu_items($this->_options['create_menu'], [
                             'post_status' => 'publish,draft',
                         ]);
                         foreach ($menu_items as $menu_item) {
-                            if ($page['post_parent'] === intval($menu_item->object_id)) {
+                            if ($parent_id === intval($menu_item->object_id)) {
                                 $menu_parent = (int) $menu_item->ID;
                                 break;
                             }
                         }
                     }
-                    wp_update_nav_menu_item($this->_options['create_menu'], 0, [
+                    wp_update_nav_menu_item($this->_options['create_menu'], 0, wp_slash([
                         'menu-item-title' => $page['post_title'],
                         'menu-item-object' => 'page',
                         'menu-item-object-id' => $page['ID'],
                         'menu-item-type' => 'post_type',
                         'menu-item-status' => 'publish',
                         'menu-item-parent-id' => $menu_parent,
-                    ]);
+                    ]));
                 }
 
                 if (isset($data['contents']) && is_array($data['contents'])) {
                     // SEO by Yoast integration
-                    $this->_importPageYoast($data['contents'], $page['ID']);
+                    $this->_importPageYoast($data['contents'], $page['ID'], (bool) $overwrite);
                     // All In One SEO Pack integration
-                    $this->_importPageAioSeo($data['contents'], $page['ID']);
+                    $this->_importPageAioSeo($data['contents'], $page['ID'], (bool) $overwrite);
                 }
 
                 if (
@@ -772,13 +792,13 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
             return $page;
         }
 
-        private function _importPageYoast($data, $pageId)
+        private function _importPageYoast($data, $pageId, bool $isOverwrite = false)
         {
             if (!class_exists('WPSEO_Meta') or !method_exists('WPSEO_Meta', 'set_value')) {
                 return;
             }
 
-            if ($seoValue = $this->_metaTitle($data['meta_title'] ?? '')) {
+            if ((!$isOverwrite or !empty($data['meta_title'])) and $seoValue = $this->_metaTitle($data['meta_title'] ?? '')) {
                 WPSEO_Meta::set_value('title', $seoValue, $pageId);
             }
             if ($seoValue = $data['meta_description'] ?? '') {
@@ -806,7 +826,7 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
             }
         }
 
-        private function _importPageAioSeo($data, $pageId)
+        private function _importPageAioSeo($data, $pageId, bool $isOverwrite = false)
         {
             if (
                 !defined('AIOSEO_VERSION')
@@ -817,7 +837,7 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
             }
 
             $seoData = [];
-            if ($seoValue = $this->_metaTitle($data['meta_title'] ?? '', 'aio')) {
+            if ((!$isOverwrite or !empty($data['meta_title'])) and $seoValue = $this->_metaTitle($data['meta_title'] ?? '', 'aio')) {
                 $seoData['title'] = $seoValue;
             }
             if ($seoValue = $data['meta_description'] ?? '') {
@@ -878,10 +898,10 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
                     if (isset($page->post_content)) {
                         $page_content = $this->_parseInternalLinks($page->post_content, true);
                         if ($page_content) {
-                            wp_update_post([
+                            wp_update_post(wp_slash([
                                 'ID' => $page_id,
                                 'post_content' => $page_content,
-                            ]);
+                            ]));
                         }
                     }
                 }
@@ -1226,16 +1246,15 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
             $tmp = download_url($url);
             $file_array = [
                 'name' => $attrs['file_name'] ?? basename($url),
-                'tmp_name' => $tmp,
             ];
             $file_array['filename'] = $file_array['name'];
 
             if (is_wp_error($tmp)) {
-                @unlink($file_array['tmp_name']);
                 $file_array['error'] = $tmp->get_error_message();
                 $this->_files[] = $file_array;
-                return $tmp;
+                return false;
             }
+            $file_array['tmp_name'] = $tmp;
 
             $options = [];
             if (isset($attrs['title']) and $attrs['title']) {
@@ -1251,15 +1270,15 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
             $id = media_handle_sideload(
                 $file_array,
                 0,
-                sanitize_text_field($attrs['description'] ?? ''),
-                $options
+                wp_slash(sanitize_text_field($attrs['description'] ?? '')),
+                wp_slash($options)
             );
 
             if (is_wp_error($id)) {
                 @unlink($file_array['tmp_name']);
                 $file_array['error'] = $id->get_error_message();
                 $this->_files[] = $file_array;
-                return $id;
+                return false;
             }
 
             $file_array['url'] = wp_get_attachment_url($id);
