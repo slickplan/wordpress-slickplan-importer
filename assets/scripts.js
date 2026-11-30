@@ -253,6 +253,14 @@ jQuery(document).ready(function($) {
             }
         };
 
+        const _showError = function (message) {
+            $progress.hide();
+            $form.find('h3').text('Import stopped');
+            $form.find('.slickplan-summary .dashicons-update').removeClass('dashicons-update').addClass('dashicons-no-alt');
+            $form.parent().find('.slickplan-show-error').empty().append($('<p>').text(message)).show();
+            window.SLICKPLAN_JSON = null;
+        };
+
         const _importPage = function (pageTypeIndex, pageIndex) {
             const pageType = _pageTypes[pageTypeIndex];
             const page = _pages[pageType][pageIndex];
@@ -309,13 +317,12 @@ jQuery(document).ready(function($) {
                             _importPage(isLastPage ? pageTypeIndex + 1 : pageTypeIndex, isLastPage ? 0 : pageIndex + 1);
                         }
                         $window.trigger('resize');
+                    } else {
+                        _showError('Unexpected response from the server. Please upload the file again.');
                     }
                 },
                 error: function (xhr, status, errorMessage) {
-                    $progress.hide();
-                    $form.parent().find('.slickplan-show-error').prepend('<p>' + (errorMessage ? 'Error: ' + errorMessage + ' (' + status + ')' : 'Unknown error.') + '</p>').show();
-                    $form.hide();
-                    window.SLICKPLAN_JSON = null;
+                    _showError(errorMessage ? 'Error: ' + errorMessage + ' (' + status + ')' : 'Unknown error.');
                 }
             });
         };
