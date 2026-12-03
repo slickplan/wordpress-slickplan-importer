@@ -1,4 +1,4 @@
-<?php defined('SLICKPLAN_PLUGIN_PATH') or exit('No direct access allowed'); ?>
+<?php defined('ABSPATH') || exit; ?>
 
 <?php if (!empty($this->pages)) { ?>
     <script type="text/javascript">
