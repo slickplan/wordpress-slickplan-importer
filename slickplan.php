@@ -5,7 +5,7 @@ Plugin URI: https://wordpress.org/plugins/slickplan-importer/
 Description: Quickly import your <a href="https://slickplan.com" target="_blank">Slickplan</a> project into your WordPress site. To use go to the <a href="import.php">Tools -> Import</a> screen and select Slickplan.
 Author: Slickplan.com <info@slickplan.com>
 Author URI: https://slickplan.com/
-Version: 2.6.0
+Version: 2.6.1
 Requires at least: 6.0
 Requires PHP: 7.4
 License: GPLv3
