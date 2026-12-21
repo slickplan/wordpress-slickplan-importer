@@ -1909,7 +1909,7 @@ if (class_exists('WP_Importer') and !class_exists('Slickplan_Importer')) {
         private function _sortPages(array $a, array $b): int
         {
             if (isset($a['order'], $b['order'])) {
-                return ($a['order'] < $b['order']) ? -1 : 1;
+                return $a['order'] <=> $b['order'];
             }
             return 0;
         }
